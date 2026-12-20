@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>DRIFT KING</title>
+<link rel="stylesheet" href="style.css">
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/phaser@3.80.1/dist/phaser.min.js"></script>
+</head>
+<body>
+<div id="game" class="hidden"></div>
+
+<!-- Главное меню -->
+<div id="menu" class="screen">
+  <div class="bar"><span>💵 <b id="cash">0</b></span><span>💎 <b id="tokens">0</b></span></div>
+  <h1>DRIFT <em>KING</em></h1>
+  <div class="menubtns">
+    <button class="btn main" data-go="modes">▶ ИГРАТЬ</button>
+    <button class="btn" data-go="garage">ГАРАЖ</button>
+    <button class="btn" data-go="shop">МАГАЗИН</button>
+    <button class="btn" data-go="top">РЕЙТИНГ</button>
+    <button class="btn" data-go="profile">ПРОФИЛЬ</button>
+  </div>
+</div>
+
+<!-- Общая панель: режимы, гараж, магазин, рейтинг, профиль -->
+<div id="panel" class="screen hidden">
+  <div class="bar">
+    <button class="back" id="back">‹ Назад</button>
+    <b id="ptitle"></b>
+    <span>💵 <b id="pcash">0</b> 💎 <b id="ptokens">0</b></span>
+  </div>
+  <div id="pbody"></div>
+</div>
+
+<!-- Игровой HUD -->
+<div id="hud" class="hidden">
+  <div class="top">
+    <div class="sc"><small>СЧЁТ</small><b id="score">0</b></div>
+    <div class="tm"><b id="timer">0:00</b><small id="goal"></small></div>
+    <button id="pauseBtn">❚❚</button>
+  </div>
+  <div id="comboBox"><b id="combo">x1</b><span id="pend"></span></div>
+  <div id="bank"></div>
+  <div id="big"></div>
+  <div class="controls">
+    <div id="wheel">
+      <svg viewBox="0 0 100 100">
+        <circle cx="50" cy="50" r="45" fill="rgba(20,22,25,.55)" stroke="#111" stroke-width="9"/>
+        <circle cx="50" cy="50" r="38" fill="none" stroke="#3a3f45" stroke-width="2"/>
+        <line x1="50" y1="50" x2="14" y2="62" stroke="#111" stroke-width="7" stroke-linecap="round"/>
+        <line x1="50" y1="50" x2="86" y2="62" stroke="#111" stroke-width="7" stroke-linecap="round"/>
+        <line x1="50" y1="50" x2="50" y2="86" stroke="#111" stroke-width="7" stroke-linecap="round"/>
+        <circle cx="50" cy="50" r="10" fill="#22262b" stroke="#555" stroke-width="2"/>
+        <rect x="46" y="2" width="8" height="14" rx="2" fill="#e8742a"/>
+      </svg>
+    </div>
+    <button id="gas" class="pedal">ГАЗ</button>
+    <button id="hb" class="pedal">РУЧНИК</button>
+  </div>
+</div>
+
+<div id="pause" class="overlay hidden">
+  <div class="card big">
+    <h2>Пауза</h2>
+    <button class="btn main" id="resume">Продолжить</button>
+    <button class="btn" id="endRun">Завершить заезд</button>
+  </div>
+</div>
+<div id="result" class="overlay hidden"></div>
+<div id="toast"></div>
+
+<script src="game.js"></script>
+</body>
+</html>
