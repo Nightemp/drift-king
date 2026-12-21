@@ -8,6 +8,7 @@ app.use(express.json({ limit: '200kb' }));
 app.use(express.static(path.join(__dirname, 'public')));
 
 const BOT_TOKEN = process.env.BOT_TOKEN || '';
+const WEB_URL = process.env.WEB_URL || process.env.RENDER_EXTERNAL_URL || '';
 const pool = process.env.DATABASE_URL
   ? new Pool({
       connectionString: process.env.DATABASE_URL,
@@ -43,14 +44,14 @@ function auth(req, res, next) {
 // ---------- хранилище ----------
 async function init() {
   if (!pool) return console.log('DATABASE_URL не задан: данные в памяти');
-  await pool.query(`CREATE TABLE IF NOT EXISTS players(
+  await pool.query(`CREATE TABLE IF NOT EXISTS dk_players(
     id BIGINT PRIMARY KEY, name TEXT, data JSONB, best INT DEFAULT 0,
     refs INT DEFAULT 0, ref_by BIGINT,
     created TIMESTAMPTZ DEFAULT now(), updated TIMESTAMPTZ DEFAULT now())`);
 }
 async function getP(id) {
   if (!pool) return mem.get(id) || null;
-  return (await pool.query('SELECT * FROM players WHERE id=$1', [id])).rows[0] || null;
+  return (await pool.query('SELECT * FROM dk_players WHERE id=$1', [id])).rows[0] || null;
 }
 async function putP(id, name, data, refBy) {
   const best = (data && data.best && data.best.record) | 0;
@@ -59,13 +60,13 @@ async function putP(id, name, data, refBy) {
     Object.assign(o, { name, data, best }); mem.set(id, o); return;
   }
   await pool.query(
-    `INSERT INTO players(id,name,data,best,ref_by) VALUES($1,$2,$3,$4,$5)
+    `INSERT INTO dk_players(id,name,data,best,ref_by) VALUES($1,$2,$3,$4,$5)
      ON CONFLICT(id) DO UPDATE SET name=$2, data=$3, best=$4, updated=now()`,
     [id, name, data, best, refBy || null]);
 }
 async function addRef(id) {
   if (!pool) { const o = mem.get(id); if (o) o.refs = (o.refs | 0) + 1; return; }
-  await pool.query('UPDATE players SET refs=refs+1 WHERE id=$1', [id]);
+  await pool.query('UPDATE dk_players SET refs=refs+1 WHERE id=$1', [id]);
 }
 const nameOf = (u) => [u.first_name, u.last_name].filter(Boolean).join(' ').slice(0, 40) || 'Гонщик';
 
@@ -101,10 +102,44 @@ app.get('/api/top', auth, async (req, res) => {
         .sort((a, b) => b.best - a.best).slice(0, 20).map((o) => ({ id: o.id, name: o.name, best: o.best }));
       return res.json({ top: rows });
     }
-    const r = await pool.query('SELECT id,name,best FROM players WHERE best>0 ORDER BY best DESC LIMIT 20');
+    const r = await pool.query('SELECT id,name,best FROM dk_players WHERE best>0 ORDER BY best DESC LIMIT 20');
     res.json({ top: r.rows });
   } catch (e) { console.error(e); res.status(500).json({ error: 'db' }); }
 });
 
+// ---------- Telegram-бот: кнопка «Играть» ----------
+const tgApi = (method, body) =>
+  fetch(`https://api.telegram.org/bot${BOT_TOKEN}/${method}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  }).then((r) => r.json()).catch((e) => console.error(method, e));
+
+const HOOK = '/tg/' + crypto.createHash('sha256').update(BOT_TOKEN || 'x').digest('hex').slice(0, 24);
+
+app.post(HOOK, (req, res) => {
+  res.sendStatus(200);
+  const m = req.body && req.body.message;
+  if (!m || !m.text) return;
+  if (m.text.startsWith('/start') || m.text.startsWith('/play')) {
+    tgApi('sendMessage', {
+      chat_id: m.chat.id,
+      text: 'DRIFT KING. Жми «Играть» и докажи, кто тут король дрифта!',
+      reply_markup: { inline_keyboard: [[{ text: 'Играть', web_app: { url: WEB_URL } }]] },
+    });
+  }
+});
+
+async function setupBot() {
+  if (!BOT_TOKEN || !WEB_URL) return console.log('Бот не настроен: нужны BOT_TOKEN и адрес сервиса');
+  console.log('setWebhook:', JSON.stringify(await tgApi('setWebhook', { url: WEB_URL + HOOK })));
+  await tgApi('setChatMenuButton', { menu_button: { type: 'web_app', text: 'Играть', web_app: { url: WEB_URL } } });
+  await tgApi('setMyCommands', { commands: [{ command: 'play', description: 'Играть в DRIFT KING' }] });
+}
+
+// ---------- запуск ----------
 const PORT = process.env.PORT || 3000;
-init().then(() => app.listen(PORT, '0.0.0.0', () => console.log('DRIFT KING on :' + PORT)));
+init().then(() => app.listen(PORT, '0.0.0.0', () => {
+  console.log('DRIFT KING on :' + PORT);
+  setupBot();
+}));
