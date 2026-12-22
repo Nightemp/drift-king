@@ -13,19 +13,29 @@ const setBig = (t) => { $('big').textContent = t; };
 const popBank = (n) => { const e = $('bank'); e.textContent = '+' + fmt(n); e.classList.remove('pop'); void e.offsetWidth; e.classList.add('pop'); };
 let toastT;
 function toast(m) { const e = $('toast'); e.textContent = m; e.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => e.classList.remove('show'), 1900); }
+const MAT = (c, r = 0.5, m = 0) => new THREE.MeshStandardMaterial({ color: c, roughness: r, metalness: m });
 
 /* ================= ДАННЫЕ ================= */
 const CARS = [
-  { id: 'kaze',  name: 'Kaze S',   price: 0,     L: 84, W: 40, accel: 430, vmax: 520, grip: 13, steer: 2.3, brake: 700, kind: 0 },
-  { id: 'ronin', name: 'Ronin GT', price: 15000, L: 90, W: 42, accel: 520, vmax: 600, grip: 14, steer: 2.4, brake: 780, kind: 1 },
-  { id: 'viper', name: 'Viper RS', price: 45000, L: 96, W: 44, accel: 620, vmax: 690, grip: 15, steer: 2.5, brake: 850, kind: 2 },
+  { id: 'kaze',  name: 'Kaze S',   price: 0,     L: 84, W: 40, accel: 430, vmax: 520, grip: 13, steer: 2.3, brake: 700 },
+  { id: 'ronin', name: 'Ronin GT', price: 15000, L: 90, W: 42, accel: 520, vmax: 600, grip: 14, steer: 2.4, brake: 780 },
+  { id: 'viper', name: 'Viper RS', price: 45000, L: 96, W: 44, accel: 620, vmax: 690, grip: 15, steer: 2.5, brake: 850 },
 ];
-const UPS = ['Двигатель', 'Подвеска', 'Шины', 'Тормоза'];
-const upCost = (l) => Math.round(600 * Math.pow(l + 1, 1.7) / 50) * 50;
-const stats = (d, u) => ({
-  accel: d.accel * (1 + .06 * u[0]), vmax: d.vmax * (1 + .04 * u[0]),
-  steer: d.steer * (1 + .04 * u[1]), grip: d.grip * (1 + .05 * u[2]), brake: d.brake * (1 + .1 * u[3]),
-});
+
+// Тюнинг: lv = [название, цена]. Уровень 0 — стоковый, бесплатный.
+const TUNE = [
+  { key: 'engine',  n: 'Двигатель', lv: [['Стоковый', 0], ['Stage 1', 4000], ['Stage 2', 12000], ['Stage 3', 30000]] },
+  { key: 'spoiler', n: 'Спойлер',   lv: [['Нет', 0], ['Лип', 3000], ['Крыло', 9000], ['GT-крыло', 20000]] },
+  { key: 'bodykit', n: 'Обвес',     lv: [['Стоковый', 0], ['Сплиттер и пороги', 5000], ['Полный обвес', 14000], ['Аэро-кит', 28000]] },
+  { key: 'hood',    n: 'Капот',     lv: [['Стоковый', 0], ['Вентиляция', 2500], ['Карбон с воздухозабором', 7000]] },
+  { key: 'exhaust', n: 'Выхлоп',    lv: [['Стоковый', 0], ['Спорт', 2500], ['Титан', 8000], ['Гоночный', 16000]] },
+  { key: 'susp',    n: 'Подвеска',  lv: [['Стоковая', 0], ['Спорт', 3000], ['Гоночная', 9000], ['Койловеры', 18000]] },
+  { key: 'tires',   n: 'Шины',      lv: [['Стоковые', 0], ['Летние', 2000], ['Полу-слик', 7000], ['Слик', 15000]] },
+  { key: 'brakes',  n: 'Тормоза',   lv: [['Стоковые', 0], ['Спорт', 2500], ['Карбон', 8000], ['Гоночные', 16000]] },
+];
+const TABS = [['paint', 'Цвет'], ['rims', 'Диски'], ...TUNE.map((x) => [x.key, x.n])];
+let gtab = 'engine';
+
 const SHOP = [
   { t: 'paint', v: '#c9a227', name: 'Золото', cash: 6000 },
   { t: 'paint', v: '#1f6f5c', name: 'Изумруд', cash: 3000 },
@@ -49,7 +59,7 @@ const dailyTarget = () => { let h = 0; for (const c of today()) h = (h * 31 + c.
 
 const defState = () => ({
   cash: 2000, tokens: 0, active: 'kaze', owned: ['kaze'],
-  cars: { kaze: { color: '#b23a3a', rims: '#c9ccd1', up: [0, 0, 0, 0] } },
+  cars: { kaze: { color: '#b23a3a', rims: '#c9ccd1', lvl: {}, t: {} } },
   paints: ['#b23a3a', '#2f4f7f', '#d8d8d4', '#25282c'], rims: ['#c9ccd1', '#222222'],
   best: { free: 0, daily: 0, record: 0 }, stats: { runs: 0, score: 0, combo: 1 },
   daily: { date: '', done: false }, tasks: { date: '', runs: 0, big: 0, chain: 0, claimed: [] },
@@ -58,6 +68,29 @@ const defState = () => ({
 let S = defState();
 let CFG = { link: '' };
 const ensureDay = () => { if (S.tasks.date !== today()) S.tasks = { date: today(), runs: 0, big: 0, chain: 0, claimed: [] }; };
+
+// Состояние машины: цвет, диски, купленные уровни (lvl) и установленные (t)
+function carState(id) {
+  if (!S.cars[id]) S.cars[id] = { color: S.paints[0], rims: S.rims[0], lvl: {}, t: {} };
+  const c = S.cars[id];
+  c.lvl = c.lvl || {}; c.t = c.t || {};
+  for (const x of TUNE) { c.lvl[x.key] = c.lvl[x.key] | 0; c.t[x.key] = c.t[x.key] | 0; }
+  return c;
+}
+const sumCost = (x, from, to) => { let s = 0; for (let j = from + 1; j <= to; j++) s += x.lv[j][1]; return s; };
+
+// Характеристики с учётом тюнинга
+function stats(d, T) {
+  const e = T.engine | 0, t = T.tires | 0, su = T.susp | 0, b = T.brakes | 0, ex = T.exhaust | 0, sp = T.spoiler | 0, bk = T.bodykit | 0;
+  return {
+    accel: d.accel * (1 + 0.12 * e),
+    vmax: d.vmax * (1 + 0.06 * e) * (1 + 0.012 * ex),
+    steer: d.steer * (1 + 0.05 * su),
+    grip: d.grip * (1 + 0.08 * t + 0.02 * su),
+    brake: d.brake * (1 + 0.15 * b),
+    aero: 0.05 * sp + 0.03 * bk,
+  };
+}
 
 /* ================= СЕТЬ / СОХРАНЕНИЕ ================= */
 async function api(path, opt = {}) {
@@ -115,10 +148,10 @@ let wAng = 0, wDrag = null, keySt = 0;
   addEventListener('keydown', (e) => { K_[e.code] = 1; if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault(); });
   addEventListener('keyup', (e) => { K_[e.code] = 0; });
   (function loop() {
-    if (!wDrag) wAng *= .8;
+    if (!wDrag) wAng *= 0.8;
     const ks = ((K_.ArrowRight || K_.KeyD) ? 1 : 0) - ((K_.ArrowLeft || K_.KeyA) ? 1 : 0);
-    keySt += (ks - keySt) * .2;
-    INPUT.steer = (!wDrag && Math.abs(keySt) > .01) ? keySt : wAng / WMAX;
+    keySt += (ks - keySt) * 0.2;
+    INPUT.steer = (!wDrag && Math.abs(keySt) > 0.01) ? keySt : wAng / WMAX;
     INPUT.gas = P.gas || !!(K_.ArrowUp || K_.KeyW);
     INPUT.hb = P.hb || !!(K_.Space || K_.ShiftLeft);
     wheel.style.transform = `rotate(${INPUT.steer * WMAX}rad)`;
@@ -126,34 +159,65 @@ let wAng = 0, wDrag = null, keySt = 0;
   })();
 })();
 
-/* ================= 3D-МИР ================= */
-const K = 1 / 20;        // масштаб: пиксели старой версии -> метры
-const ROAD = 5.75;       // половина ширины дороги
-const CN = 800;          // точек дорожной линии
+/* ================= 3D: КОНСТАНТЫ И ГЕОМЕТРИЯ ================= */
+const K = 1 / 20;          // пиксели старой версии -> метры (Kaze = 4.2 м в длину)
+const ROAD = 5.75;         // половина ширины дороги
+const WALL_D = ROAD + 3;   // основание стены каньона
+const WALL_LIM = WALL_D - 1.2; // предел, за который машина не выезжает
+const CN = 800;
 const TRACK = [[600, 2400], [1400, 2700], [2400, 2600], [3200, 2200], [3500, 1500], [3000, 900], [2200, 1100], [1600, 700], [900, 500], [400, 1000], [300, 1700]];
 
-let renderer = null, scene = null, camera = null, curve = null, center = [];
+// Профиль кузова сбоку: [z, y] в метрах для Kaze (нос при z > 0)
+const BODY_PTS = [[-2.12, 0.17], [2.12, 0.17], [2.14, 0.42], [2.02, 0.6], [1.1, 0.8], [0.45, 0.9], [-0.7, 0.92], [-1.4, 0.9], [-2.12, 0.98]];
+const GH_PTS = [[0.95, 0.9], [0.4, 1.3], [-0.5, 1.32], [-1.3, 0.98], [-1.3, 0.9]];
+
+let renderer = null, scene = null, camera = null, curve = null, center = [], tang = [];
 let smokeTex = null, skidMat = null, skidPool = [], skidIdx = 0, smokePool = [];
-let carGroup = null;
+let carGroup = null, wallMesh = null;
 let running = false, last = 0;
 const G = { st: 'idle', mode: 'free', limit: 0, el: 0, cd: 3.2, A: null, px: 0, pz: 0, hd: 0, vf: 0, vl: 0, vx: 0, vz: 0,
-  grip: 13, slip: 0, off: false, dist: 0, score: 0, pending: 0, combo: 1, maxCombo: 1, driftT: 0, bestChain: 0, lostT: 0,
+  grip: 13, slip: 0, off: false, dist: 0, idx: 0, score: 0, pending: 0, combo: 1, maxCombo: 1, driftT: 0, bestChain: 0, lostT: 0,
   lmx: 0, lmz: 0 };
 
-function strip(a, b, y, mat) {
-  const pos = [], idx = [];
+function sideExtrude(pts, width) {
+  const sh = new THREE.Shape();
+  pts.forEach(([z, y], i) => (i ? sh.lineTo(-z, y) : sh.moveTo(-z, y)));
+  sh.closePath();
+  const geo = new THREE.ExtrudeGeometry(sh, { depth: width, bevelEnabled: true, bevelThickness: 0.05, bevelSize: 0.05, bevelSegments: 2, curveSegments: 1 });
+  geo.translate(0, 0, -width / 2);
+  geo.rotateY(Math.PI / 2);
+  return geo;
+}
+
+function addM(p, geo, mat, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0) {
+  const m = new THREE.Mesh(geo, mat);
+  m.position.set(x, y, z); m.rotation.set(rx, ry, rz);
+  m.castShadow = true; m.receiveShadow = true;
+  p.add(m); return m;
+}
+
+// Полоса по дороге/стене. fa, fb — функции (i) => [смещение от центра, высота]
+function ribbon(fa, fb, mat, cLow, cHigh) {
+  const pos = [], col = [], idx = [];
   for (let i = 0; i < CN; i++) {
-    const p = center[i], t = curve.getTangentAt(i / CN);
-    const sx = -t.z, sz = t.x;
-    pos.push(p.x + sx * a, y, p.z + sz * a, p.x + sx * b, y, p.z + sz * b);
+    const p = center[i], t = tang[i], nx = -t.z, nz = t.x;
+    const a = fa(i), b = fb(i);
+    pos.push(p.x + nx * a[0], a[1], p.z + nz * a[0], p.x + nx * b[0], b[1], p.z + nz * b[0]);
+    if (cLow) col.push(...cLow, ...cHigh);
     const n = i * 2, m = ((i + 1) % CN) * 2;
     idx.push(n, m, n + 1, n + 1, m, m + 1);
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  if (cLow) g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
   g.setIndex(idx); g.computeVertexNormals();
-  const mesh = new THREE.Mesh(g, mat); mesh.receiveShadow = true; scene.add(mesh);
+  const mesh = new THREE.Mesh(g, mat);
+  mesh.receiveShadow = true; mesh.castShadow = true; scene.add(mesh);
+  return mesh;
 }
+const konst = (o, y) => () => [o, y];
+
+function wallH(i, s) { return 15 + 7 * Math.sin(i * 0.11 + s) + 4 * Math.sin(i * 0.37 + s * 2.1) + 2 * Math.sin(i * 0.9); }
 
 function initWorld() {
   renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -164,34 +228,41 @@ function initWorld() {
   $('game').appendChild(renderer.domElement);
 
   scene = new THREE.Scene();
-  scene.background = new THREE.Color(0xa9c9d9);
-  scene.fog = new THREE.Fog(0xa9c9d9, 110, 300);
-  camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 600);
+  scene.background = new THREE.Color(0xe7b88a);
+  scene.fog = new THREE.Fog(0xe7b88a, 90, 260);
+  camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 500);
 
-  scene.add(new THREE.HemisphereLight(0xe6f0ff, 0x4b5a3c, 0.9));
-  const sun = new THREE.DirectionalLight(0xfff1dc, 1.1);
-  sun.position.set(140, 90, 120);
-  sun.target.position.set(95, 0, 82);
+  scene.add(new THREE.HemisphereLight(0xffe8c8, 0x6a4a2c, 0.9));
+  const sun = new THREE.DirectionalLight(0xffd6a0, 1.3);
+  sun.position.set(120, 70, 110);
+  sun.target.position.set(95, 0, 80);
   sun.castShadow = true;
   sun.shadow.mapSize.set(2048, 2048);
-  Object.assign(sun.shadow.camera, { left: -120, right: 120, top: 120, bottom: -120, far: 400 });
+  Object.assign(sun.shadow.camera, { left: -110, right: 110, top: 110, bottom: -110, far: 350 });
   sun.shadow.camera.updateProjectionMatrix();
   scene.add(sun, sun.target);
 
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(900, 900), new THREE.MeshStandardMaterial({ color: 0x587a4b, roughness: 1 }));
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(900, 900), MAT(0xb98a58, 1));
   ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; scene.add(ground);
 
   curve = new THREE.CatmullRomCurve3(TRACK.map(([x, y]) => new THREE.Vector3(x * K, 0, y * K)), true, 'centripetal');
   center = curve.getSpacedPoints(CN);
+  tang = center.slice(0, CN).map((_, i) => curve.getTangentAt(i / CN));
 
   const asphalt = new THREE.MeshStandardMaterial({ color: 0x3b3d40, roughness: 0.9, side: THREE.DoubleSide });
   const white = new THREE.MeshStandardMaterial({ color: 0xeeeeea, roughness: 0.6, side: THREE.DoubleSide });
-  const gravel = new THREE.MeshStandardMaterial({ color: 0x7a7a72, roughness: 1, side: THREE.DoubleSide });
-  strip(-ROAD - 1.5, -ROAD, 0.015, gravel);
-  strip(ROAD, ROAD + 1.5, 0.015, gravel);
-  strip(-ROAD, ROAD, 0.02, asphalt);
-  strip(ROAD - 0.3, ROAD, 0.03, white);
-  strip(-ROAD, -ROAD + 0.3, 0.03, white);
+  const gravel = new THREE.MeshStandardMaterial({ color: 0x8e7a62, roughness: 1, side: THREE.DoubleSide });
+  ribbon(konst(-ROAD - 1.5, 0.015), konst(-ROAD, 0.015), gravel);
+  ribbon(konst(ROAD, 0.015), konst(ROAD + 1.5, 0.015), gravel);
+  ribbon(konst(-ROAD, 0.02), konst(ROAD, 0.02), asphalt);
+  ribbon(konst(ROAD - 0.3, 0.03), konst(ROAD, 0.03), white);
+  ribbon(konst(-ROAD, 0.03), konst(-ROAD + 0.3, 0.03), white);
+
+  // стены каньона из песчаника с градиентом снизу вверх
+  const wallMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, side: THREE.DoubleSide });
+  for (const s of [1, -1]) {
+    wallMesh = ribbon(() => [s * WALL_D, 0], (i) => [s * (WALL_D + 1.8), wallH(i, s < 0 ? 1 : 0)], wallMat, [0.32, 0.18, 0.1], [0.88, 0.55, 0.32]);
+  }
 
   // следы шин
   skidMat = new THREE.MeshBasicMaterial({ color: 0x111111, transparent: true, opacity: 0.55, depthWrite: false });
@@ -202,7 +273,7 @@ function initWorld() {
   const c = document.createElement('canvas'); c.width = c.height = 64;
   const g2 = c.getContext('2d');
   const gr = g2.createRadialGradient(32, 32, 2, 32, 32, 30);
-  gr.addColorStop(0, 'rgba(240,240,240,.9)'); gr.addColorStop(1, 'rgba(240,240,240,0)');
+  gr.addColorStop(0, 'rgba(240,235,225,.9)'); gr.addColorStop(1, 'rgba(240,235,225,0)');
   g2.fillStyle = gr; g2.fillRect(0, 0, 64, 64);
   smokeTex = new THREE.CanvasTexture(c);
   for (let i = 0; i < 70; i++) {
@@ -213,108 +284,180 @@ function initWorld() {
 }
 
 function addScenery() {
-  const trunkG = new THREE.CylinderGeometry(0.25, 0.35, 1.8, 6);
-  const leafG = new THREE.ConeGeometry(1.7, 4.2, 7);
-  const trunkM = new THREE.MeshStandardMaterial({ color: 0x5a3d22 });
-  const leafM = new THREE.MeshStandardMaterial({ color: 0x2f6b35, flatShading: true });
-  let placed = 0, tries = 0;
-  while (placed < 230 && tries < 5000) {
-    tries++;
-    const x = -30 + Math.random() * 250, z = -30 + Math.random() * 210;
-    let ok = true;
-    for (let i = 0; i < CN; i += 3) {
-      const p = center[i];
-      if ((p.x - x) ** 2 + (p.z - z) ** 2 < (ROAD + 3) ** 2) { ok = false; break; }
-    }
-    if (!ok) continue;
-    const t = new THREE.Group();
-    const tr = new THREE.Mesh(trunkG, trunkM); tr.position.y = 0.9; tr.castShadow = true;
-    const lf = new THREE.Mesh(leafG, leafM); lf.position.y = 3.6; lf.castShadow = true;
-    t.add(tr, lf); t.position.set(x, 0, z);
-    t.scale.setScalar(0.7 + Math.random() * 0.7); t.rotation.y = Math.random() * 6.28;
-    scene.add(t); placed++;
+  // валуны по дну каньона
+  const rockG = new THREE.DodecahedronGeometry(1, 0);
+  const rockM = MAT(0x7d4b2c, 1);
+  for (let k = 0; k < 120; k++) {
+    const i = (Math.random() * CN) | 0, s = Math.random() < 0.5 ? 1 : -1;
+    const d = s * (ROAD + 1 + Math.random() * (WALL_D - ROAD - 2));
+    const p = center[i], t = tang[i], r = 0.3 + Math.random() * 1.2;
+    const m = new THREE.Mesh(rockG, rockM);
+    m.scale.set(r, r * 0.6, r * 0.9);
+    m.position.set(p.x - t.z * d, r * 0.25, p.z + t.x * d);
+    m.rotation.set(Math.random() * 3, Math.random() * 3, 0);
+    m.castShadow = true; m.receiveShadow = true; scene.add(m);
   }
-  const mtnM = new THREE.MeshStandardMaterial({ color: 0x7c7f78, flatShading: true });
-  for (const [x, z, s] of [[-70, 40, 1], [250, 20, 1.2], [270, 150, 1], [-60, 170, 1.3], [120, -90, 1.1], [160, 260, 1.2]]) {
-    const h = 30 * s, m = new THREE.Mesh(new THREE.ConeGeometry(26 * s, h, 6), mtnM);
-    m.position.set(x, h / 2, z); scene.add(m);
+  // кусты у подножия стен
+  const bushG = new THREE.SphereGeometry(0.6, 8, 6), bushM = MAT(0x5b6b3a, 1);
+  for (let k = 0; k < 80; k++) {
+    const i = (Math.random() * CN) | 0, s = Math.random() < 0.5 ? 1 : -1;
+    const d = s * (WALL_D - 0.8 - Math.random() * 1.5);
+    const p = center[i], t = tang[i], r = 0.5 + Math.random() * 0.6;
+    const m = new THREE.Mesh(bushG, bushM);
+    m.scale.set(r, r * 0.7, r);
+    m.position.set(p.x - t.z * d, r * 0.4, p.z + t.x * d);
+    m.castShadow = true; scene.add(m);
   }
 }
 
-/* ---- машина из 3D-деталей, нос смотрит на +Z ---- */
-function buildCar(def, cs) {
-  const L = def.L * K, W = def.W * K;
-  const paint = new THREE.MeshStandardMaterial({ color: cs.color, roughness: 0.35, metalness: 0.25 });
-  const dark = new THREE.MeshStandardMaterial({ color: 0x15181d, roughness: 0.5 });
-  const glass = new THREE.MeshStandardMaterial({ color: 0x1d2a36, roughness: 0.1, metalness: 0.6 });
-  const rim = new THREE.MeshStandardMaterial({ color: cs.rims, roughness: 0.3, metalness: 0.8 });
-  const lamp = new THREE.MeshStandardMaterial({ color: 0xfff3c4, emissive: 0x665522 });
-  const red = new THREE.MeshStandardMaterial({ color: 0xc0231b, emissive: 0x330000 });
+/* ================= 3D: МАШИНА (из деталей) ================= */
+function makeWheel(tireGeo, M) {
   const g = new THREE.Group();
-  const add = (geo, mat, x, y, z) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.castShadow = true; g.add(m); return m; };
-
-  add(new THREE.BoxGeometry(W, 0.5, L * 0.94), paint, 0, 0.75, 0);
-  add(new THREE.BoxGeometry(W * 1.03, 0.18, L * 0.94), dark, 0, 0.5, 0);
-  add(new THREE.BoxGeometry(W * 0.84, 0.52, L * 0.42), glass, 0, 1.2, -L * 0.05);
-  add(new THREE.BoxGeometry(W * 0.8, 0.1, L * 0.36), paint, 0, 1.5, -L * 0.05);
-  add(new THREE.BoxGeometry(0.38, 0.14, 0.05), lamp, W * 0.32, 0.8, L * 0.47);
-  add(new THREE.BoxGeometry(0.38, 0.14, 0.05), lamp, -W * 0.32, 0.8, L * 0.47);
-  add(new THREE.BoxGeometry(0.4, 0.14, 0.05), red, W * 0.32, 0.8, -L * 0.47);
-  add(new THREE.BoxGeometry(0.4, 0.14, 0.05), red, -W * 0.32, 0.8, -L * 0.47);
-  if (def.kind >= 1) {
-    add(new THREE.BoxGeometry(W * 0.9, 0.07, 0.42), dark, 0, 1.1, -L * 0.46);
-    add(new THREE.BoxGeometry(0.08, 0.3, 0.08), dark, W * 0.35, 0.95, -L * 0.42);
-    add(new THREE.BoxGeometry(0.08, 0.3, 0.08), dark, -W * 0.35, 0.95, -L * 0.42);
+  addM(g, tireGeo, M.tire);
+  addM(g, new THREE.CylinderGeometry(0.22, 0.22, 0.18, 22), M.rim);
+  for (let i = 0; i < 5; i++) {
+    const sp = new THREE.Group(); sp.rotation.y = i * Math.PI * 2 / 5;
+    addM(sp, new THREE.BoxGeometry(0.07, 0.04, 0.22), M.rim, 0, 0.1, 0.13);
+    g.add(sp);
   }
-  if (def.kind === 2) {
-    add(new THREE.BoxGeometry(W * 1.08, 0.12, 0.5), paint, 0, 0.45, L * 0.46);
-  }
-
-  const tireG = new THREE.CylinderGeometry(0.46, 0.46, 0.4, 18); tireG.rotateZ(Math.PI / 2);
-  const rimG = new THREE.CylinderGeometry(0.27, 0.27, 0.42, 10); rimG.rotateZ(Math.PI / 2);
-  const spins = [], fronts = [];
-  for (const [x, z, front] of [[W / 2 + 0.05, L * 0.32, 1], [-W / 2 - 0.05, L * 0.32, 1], [W / 2 + 0.05, -L * 0.32, 0], [-W / 2 - 0.05, -L * 0.32, 0]]) {
-    const piv = new THREE.Group(); piv.position.set(x, 0.46, z);
-    const spin = new THREE.Group();
-    const t = new THREE.Mesh(tireG, dark); t.castShadow = true;
-    spin.add(t, new THREE.Mesh(rimG, rim));
-    piv.add(spin); g.add(piv);
-    spins.push(spin);
-    if (front) fronts.push(piv);
-  }
-  g.userData = { spins, fronts };
+  addM(g, new THREE.CylinderGeometry(0.06, 0.06, 0.05, 14), M.chrome, 0, 0.11, 0);
+  const cal = new THREE.Group(); cal.rotation.y = 0.7;
+  addM(cal, new THREE.BoxGeometry(0.1, 0.12, 0.16), M.cal, 0, 0, 0.2);
+  g.add(cal);
   return g;
 }
 
-/* ---- старт заезда ---- */
+function buildCar(def, cs) {
+  const T = cs.t, Z = def.L / 84, W = def.W * K;
+  const sus = T.susp | 0, ex = T.exhaust | 0, sp = T.spoiler | 0, bk = T.bodykit | 0, hd = T.hood | 0, br = T.brakes | 0;
+  const M = {
+    paint: MAT(cs.color, 0.3, 0.35),
+    dark: MAT(0x16191e, 0.6, 0.2),
+    trim: MAT(0x30353d, 0.5, 0.3),
+    glass: new THREE.MeshStandardMaterial({ color: 0x1b2733, roughness: 0.08, metalness: 0.5, transparent: true, opacity: 0.55 }),
+    rim: MAT(cs.rims, 0.25, 0.9),
+    tire: MAT(0x161616, 0.95),
+    chrome: MAT(0xd4d8de, 0.18, 0.95),
+    lamp: new THREE.MeshStandardMaterial({ color: 0xfff6dc, emissive: 0xffe6a0, emissiveIntensity: 0.7, roughness: 0.2 }),
+    red: new THREE.MeshStandardMaterial({ color: 0xd61f14, emissive: 0x4a0000, emissiveIntensity: 0.6, roughness: 0.3 }),
+    cal: MAT([0x7a7a7a, 0xd62d20, 0xe6b422, 0x2c7be5][br], 0.4, 0.5),
+    seat: MAT(0x5e1c1c, 0.85),
+    exh: MAT(0x9a9da3, 0.3, 0.9),
+  };
+  const root = new THREE.Group();
+  const bodyG = new THREE.Group();
+  bodyG.position.y = -sus * 0.035; // койловеры и спорт опускают кузов
+  root.add(bodyG);
+  const box = (w, h, d) => new THREE.BoxGeometry(w, h, d);
+  const pts = (arr) => arr.map(([z, y]) => [z * Z, y]);
+  const bw = W * 0.9, nz = 2.11 * Z;
+
+  // кузов и кабина
+  addM(bodyG, sideExtrude(pts(BODY_PTS), bw), M.paint);
+  addM(bodyG, sideExtrude(pts(GH_PTS), W * 0.72), M.glass);
+  addM(bodyG, box(W * 0.66, 0.04, 0.95 * Z), M.paint, 0, 1.34, -0.05 * Z);
+
+  // салон: торпедо, сиденья, руль
+  addM(bodyG, box(W * 0.62, 0.14, 0.32), M.dark, 0, 1.0, 0.72 * Z);
+  for (const sx of [-1, 1]) {
+    addM(bodyG, box(0.42, 0.22, 0.46), M.seat, sx * 0.36, 0.98, -0.1 * Z);
+    addM(bodyG, box(0.42, 0.5, 0.1), M.seat, sx * 0.36, 1.2, -0.32 * Z);
+  }
+  addM(bodyG, new THREE.TorusGeometry(0.14, 0.02, 8, 22), M.dark, -0.36, 1.2, 0.5 * Z, -0.9);
+
+  // нос: решётка, фары, ДХО, зеркала, задние фонари, выхлоп
+  addM(bodyG, box(W * 0.5, 0.16, 0.06), M.dark, 0, 0.5, nz + 0.01);
+  for (const sx of [-1, 1]) {
+    addM(bodyG, box(0.44, 0.14, 0.1), M.lamp, sx * W * 0.3, 0.7, nz - 0.02);
+    addM(bodyG, box(0.2, 0.12, 0.22), M.paint, sx * (bw / 2 + 0.08), 0.98, 0.52 * Z);
+    addM(bodyG, box(0.44, 0.13, 0.08), M.red, sx * W * 0.32, 0.92, -2.1 * Z);
+    const r = 0.045 + 0.012 * ex;
+    addM(bodyG, new THREE.CylinderGeometry(r, r, 0.18, 14), M.exh, sx * 0.42, 0.3, -2.13 * Z, Math.PI / 2);
+  }
+
+  // капот: вентиляция и воздухозабор
+  const hoodY = (z) => (z < 1.1 ? 0.8 : 0.8 - 0.2 * (z - 1.1) / 0.92);
+  if (hd >= 1) for (const z of [1.35, 1.55, 1.75]) addM(bodyG, box(bw * 0.4, 0.03, 0.09), M.dark, 0, hoodY(z) + 0.02, z * Z);
+  if (hd >= 2) {
+    addM(bodyG, box(0.6, 0.16, 0.5), M.dark, 0, hoodY(1.45) + 0.05, 1.45 * Z);
+    addM(bodyG, box(0.46, 0.02, 0.4), M.trim, 0, hoodY(1.45) + 0.14, 1.45 * Z);
+  }
+
+  // обвес: сплиттер, пороги, диффузор, аэро-кит
+  if (bk >= 1) {
+    addM(bodyG, box(bw * 1.12, 0.05, 0.34), M.dark, 0, 0.13, nz - 0.05);
+    for (const sx of [-1, 1]) addM(bodyG, box(0.08, 0.13, 3.1 * Z), M.dark, sx * (bw / 2 + 0.02), 0.26, 0);
+  }
+  if (bk >= 2) addM(bodyG, box(bw * 0.9, 0.12, 0.4), M.dark, 0, 0.2, -2.12 * Z);
+  if (bk >= 3) {
+    addM(bodyG, box(bw * 1.05, 0.07, 0.12), M.paint, 0, 0.44, nz + 0.02);
+    for (const sx of [-1, 1]) addM(bodyG, new THREE.CylinderGeometry(0.1, 0.1, 0.06, 14), M.lamp, sx * W * 0.36, 0.45, nz + 0.03, Math.PI / 2);
+  }
+
+  // спойлер: лип, крыло, GT-крыло
+  if (sp === 1) addM(bodyG, box(bw * 0.95, 0.05, 0.2), M.paint, 0, 1.0, -1.98 * Z);
+  if (sp === 2) {
+    for (const sx of [-1, 1]) addM(bodyG, box(0.06, 0.24, 0.06), M.dark, sx * 0.5, 1.12, -1.95 * Z);
+    addM(bodyG, box(bw * 0.95, 0.05, 0.34), M.paint, 0, 1.25, -1.98 * Z);
+  }
+  if (sp === 3) {
+    for (const sx of [-1, 1]) {
+      addM(bodyG, box(0.07, 0.42, 0.08), M.dark, sx * 0.6, 1.2, -1.9 * Z);
+      addM(bodyG, box(0.04, 0.28, 0.46), M.dark, sx * 0.86, 1.35, -1.9 * Z);
+    }
+    addM(bodyG, box(bw * 1.04, 0.06, 0.44), M.paint, 0, 1.45, -1.9 * Z);
+  }
+
+  // колёса: лат-шина, диск с 5 спицами, суппорт тормоза
+  const tireGeo = new THREE.LatheGeometry(
+    [[0.2, -0.13], [0.31, -0.14], [0.35, -0.1], [0.36, 0], [0.35, 0.1], [0.31, 0.14], [0.2, 0.13]].map(([x, y]) => new THREE.Vector2(x, y)), 24);
+  const spins = [], fronts = [];
+  for (const [sx, zz, front] of [[1, 1.3, 1], [-1, 1.3, 1], [1, -1.3, 0], [-1, -1.3, 0]]) {
+    const piv = new THREE.Group();
+    piv.position.set(sx * (W * 0.5 + 0.08), 0.36, zz * Z);
+    const axle = new THREE.Group(); axle.rotation.z = Math.PI / 2;
+    const wheel = makeWheel(tireGeo, M);
+    axle.add(wheel); piv.add(axle); root.add(piv);
+    spins.push(wheel);
+    if (front) fronts.push(piv);
+  }
+  root.userData = { spins, fronts };
+  return root;
+}
+
+function disposeGroup(g) {
+  g.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); });
+}
+
+/* ================= СТАРТ ЗАЕЗДА ================= */
 function beginRace(mode) {
-  const def = CARS.find((c) => c.id === S.active), cs = S.cars[def.id];
-  const st = stats(def, cs.up);
-  if (carGroup) scene.remove(carGroup);
+  const def = CARS.find((c) => c.id === S.active), cs = carState(def.id);
+  const st = stats(def, cs.t);
+  if (carGroup) { scene.remove(carGroup); disposeGroup(carGroup); }
   carGroup = buildCar(def, cs); scene.add(carGroup);
   for (const m of skidPool) m.visible = false;
   for (const p of smokePool) { p.life = 0; p.s.visible = false; }
   const p0 = center[0], p1 = center[6];
   Object.assign(G, {
     st: 'count', mode, cd: 3.2, el: 0, limit: mode === 'daily' ? 60 : mode === 'record' ? 90 : 0,
-    A: { accel: st.accel * K, vmax: st.vmax * K, brake: st.brake * K, steer: st.steer, grip: st.grip },
+    A: { accel: st.accel * K, vmax: st.vmax * K, brake: st.brake * K, steer: st.steer, grip: st.grip, aero: st.aero },
     px: p0.x, pz: p0.z, hd: Math.atan2(p1.x - p0.x, p1.z - p0.z),
-    vf: 0, vl: 0, vx: 0, vz: 0, grip: st.grip, slip: 0, off: false, dist: 0,
+    vf: 0, vl: 0, vx: 0, vz: 0, grip: st.grip, slip: 0, off: false, dist: 0, idx: 0,
     score: 0, pending: 0, combo: 1, maxCombo: 1, driftT: 0, bestChain: 0, lostT: 0, lmx: p0.x, lmz: p0.z,
   });
-  syncCar(10); // сразу ставим камеру за машину
+  syncCar(10);
 }
 
 function nearest() {
-  let b = 1e18;
+  let b = 1e18, bi = 0;
   for (let i = 0; i < CN; i++) {
     const p = center[i], dx = p.x - G.px, dz = p.z - G.pz, d = dx * dx + dz * dz;
-    if (d < b) b = d;
+    if (d < b) { b = d; bi = i; }
   }
-  G.dist = Math.sqrt(b);
+  G.dist = Math.sqrt(b); G.idx = bi;
 }
 
-/* ---- физика (такая же аркадная модель, в метрах) ---- */
+/* ================= ФИЗИКА ================= */
 function stepCar(dt) {
   const A = G.A, I = INPUT;
   nearest();
@@ -330,7 +473,9 @@ function stepCar(dt) {
   const c = Math.cos(dth), s = Math.sin(dth);
   const nf = G.vf * c + G.vl * s, nl = -G.vf * s + G.vl * c; G.vf = nf; G.vl = nl;
 
-  let tg = A.grip;
+  // прижимная сила спойлера и обвеса растёт со скоростью
+  const aero = 1 + A.aero * Math.min(Math.abs(G.vf) / A.vmax, 1);
+  let tg = A.grip * aero;
   if (I.hb) tg *= 0.2; else if (I.gas && Math.abs(I.steer) > 0.55 && G.vf > A.vmax * 0.65) tg *= 0.4;
   G.grip += (tg - G.grip) * Math.min(1, (tg < G.grip ? 12 : 2.5) * dt);
   G.vl *= Math.exp(-G.grip * dt);
@@ -338,12 +483,19 @@ function stepCar(dt) {
 
   const fx = Math.sin(G.hd), fz = Math.cos(G.hd), sx = Math.cos(G.hd), sz = -Math.sin(G.hd);
   G.vx = G.vf * fx + G.vl * sx; G.vz = G.vf * fz + G.vl * sz;
-  G.px = Math.max(-400, Math.min(400, G.px + G.vx * dt));
-  G.pz = Math.max(-400, Math.min(400, G.pz + G.vz * dt));
+  G.px += G.vx * dt; G.pz += G.vz * dt;
+
+  // стена каньона: не даём выехать за неё
+  nearest();
+  if (G.dist > WALL_LIM) {
+    const q = center[G.idx], dx = G.px - q.x, dz = G.pz - q.z, d = G.dist || 1;
+    G.px = q.x + dx / d * WALL_LIM; G.pz = q.z + dz / d * WALL_LIM;
+    G.vf *= 0.5; G.vl *= 0.3;
+  }
   G.slip = Math.abs(Math.atan2(G.vl, G.vf)) * 57.2958;
 }
 
-/* ---- очки и комбо ---- */
+/* ================= ОЧКИ И КОМБО ================= */
 function scoring(dt) {
   const sp = Math.hypot(G.vf, G.vl) / K, slip = G.slip;
   const drifting = slip > 14 && slip < 110 && sp > 170 && !G.off;
@@ -363,7 +515,7 @@ function bank(f) {
   G.pending = 0; G.combo = 1; G.driftT = 0; G.lostT = 0;
 }
 
-/* ---- дым и следы ---- */
+/* ================= ДЫМ И СЛЕДЫ ================= */
 function spawnSmoke(x, y, z) {
   const p = smokePool.find((q) => q.life <= 0);
   if (!p) return;
@@ -384,8 +536,8 @@ function updateSmoke(dt) {
 function fx() {
   const sp = Math.hypot(G.vf, G.vl);
   const slide = (G.slip > 10 && sp > 3) || (INPUT.hb && sp > 3);
-  const fx_ = Math.sin(G.hd), fz = Math.cos(G.hd), sx = Math.cos(G.hd), sz = -Math.sin(G.hd);
-  const rx = G.px - fx_ * 4.2 * 0.32, rz = G.pz - fz * 4.2 * 0.32;
+  const fxv = Math.sin(G.hd), fzv = Math.cos(G.hd), sx = Math.cos(G.hd), sz = -Math.sin(G.hd);
+  const rx = G.px - fxv * 1.3, rz = G.pz - fzv * 1.3;
   if (slide || (G.off && sp > 10)) {
     if (Math.random() < (G.slip > 14 ? 1 : 0.5)) {
       spawnSmoke(rx + sx, 0.3, rz + sz);
@@ -403,14 +555,14 @@ function fx() {
   }
 }
 
-/* ---- синхронизация 3D-машины и камеры ---- */
+/* ================= СИНХРОНИЗАЦИЯ МАШИНЫ И КАМЕРЫ ================= */
 function syncCar(dt) {
   if (!carGroup) return;
   carGroup.position.set(G.px, 0, G.pz);
   carGroup.rotation.y = G.hd;
-  const spd = Math.hypot(G.vf, G.vl);
-  carGroup.userData.spins.forEach((s) => { s.rotation.x += G.vf * dt / 0.46; });
-  carGroup.userData.fronts.forEach((p) => { p.rotation.y = INPUT.steer * 0.5; });
+  const ud = carGroup.userData, spd = Math.hypot(G.vf, G.vl);
+  ud.spins.forEach((s) => { s.rotation.y += G.vf * dt / 0.36; });
+  ud.fronts.forEach((p) => { p.rotation.y = INPUT.steer * 0.5; });
 
   const fwdX = Math.sin(G.hd), fwdZ = Math.cos(G.hd);
   const back = 9 + Math.min(spd / 3, 3);
@@ -511,6 +663,40 @@ function onRaceEnd(r) {
   $('tomenu').onclick = leaveRace;
 }
 
+/* ================= ПРЕВЬЮ 3D-МАШИНЫ В ГАРАЖЕ ================= */
+let pvR = null, pvS = null, pvC = null, pvCar = null;
+function ensurePreview() {
+  if (pvR) return;
+  pvR = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+  pvR.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  pvR.shadowMap.enabled = true;
+  pvS = new THREE.Scene();
+  pvC = new THREE.PerspectiveCamera(35, 1.5, 0.1, 100);
+  pvC.position.set(0, 2.2, 8.5); pvC.lookAt(0, 0.7, 0);
+  pvS.add(new THREE.HemisphereLight(0xffffff, 0x444444, 1.1));
+  const sun = new THREE.DirectionalLight(0xffffff, 1.2);
+  sun.position.set(4, 8, 6); sun.castShadow = true; pvS.add(sun);
+  const floor = new THREE.Mesh(new THREE.CircleGeometry(4, 48), MAT(0x2a2f36, 0.9));
+  floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; pvS.add(floor);
+  requestAnimationFrame(pvLoop);
+}
+function pvLoop() {
+  requestAnimationFrame(pvLoop);
+  if (!pvCar || cur !== 'garage' || $('panel').classList.contains('hidden')) return;
+  pvCar.rotation.y += 0.012;
+  pvR.render(pvS, pvC);
+}
+function showPreview(def, cs) {
+  ensurePreview();
+  const host = $('gview'); if (!host) return;
+  if (pvR.domElement.parentNode !== host) host.appendChild(pvR.domElement);
+  const w = host.clientWidth || 320;
+  pvR.setSize(w, 200); pvC.aspect = w / 200; pvC.updateProjectionMatrix();
+  if (pvCar) { pvS.remove(pvCar); disposeGroup(pvCar); }
+  pvCar = buildCar(def, cs); pvCar.rotation.y = 0.6; pvS.add(pvCar);
+  pvR.render(pvS, pvC);
+}
+
 /* ================= ПАНЕЛИ: РЕЖИМЫ / ГАРАЖ / МАГАЗИН / РЕЙТИНГ / ПРОФИЛЬ ================= */
 let cur = '', gi = 0;
 const TITLES = { modes: 'Режимы', garage: 'Гараж', shop: 'Магазин', top: 'Рейтинг', profile: 'Профиль' };
@@ -531,26 +717,39 @@ function rModes() {
   <div class="card"><h3>Заезд на рекорд</h3><p>90 секунд. Рекорд: ${fmt(S.best.record)} (идёт в рейтинг)</p><button class="btn" data-act="play" data-v="record">Старт</button></div>
   <div class="card"><h3>Онлайн-дуэли и турниры</h3><p>Скоро</p><button class="btn" disabled>Скоро</button></div>`;
 }
+
 function rGarage() {
-  const d = CARS[gi], own = S.owned.includes(d.id);
-  const c = S.cars[d.id] || { color: S.paints[0], rims: S.rims[0], up: [0, 0, 0, 0] }, st = stats(d, c.up);
+  const d = CARS[gi], own = S.owned.includes(d.id), cs = carState(d.id), st = stats(d, cs.t);
+  const tabs = TABS.map(([k, n]) =>
+    `<button class="mini" data-act="tab" data-v="${k}" style="margin:3px;${k === gtab ? 'background:#e8742a' : ''}">${n}</button>`).join('');
+
+  let body = '';
+  if (gtab === 'paint') {
+    body = `<div class="sw">${S.paints.map((p) => `<i data-act="paint" data-v="${p}" style="background:${p}" class="${p === cs.color ? 'sel' : ''}"></i>`).join('')}</div>`;
+  } else if (gtab === 'rims') {
+    body = `<div class="sw">${S.rims.map((p) => `<i data-act="rims" data-v="${p}" style="background:${p}" class="${p === cs.rims ? 'sel' : ''}"></i>`).join('')}</div>`;
+  } else {
+    const x = TUNE.find((q) => q.key === gtab), owned = cs.lvl[x.key], inst = cs.t[x.key];
+    body = x.lv.map(([name, price], i) => {
+      let btn;
+      if (i === inst && i <= owned) btn = '<b>✓ Установлено</b>';
+      else if (i <= owned) btn = `<button class="mini" data-act="tune" data-k="${x.key}" data-v="${i}">Установить</button>`;
+      else btn = `<button class="mini" data-act="tune" data-k="${x.key}" data-v="${i}">💵 ${fmt(sumCost(x, owned, i))}</button>`;
+      return `<div class="row"><span>${name}</span>${btn}</div>`;
+    }).join('');
+  }
+
   $('pbody').innerHTML = `
   <div class="car-nav"><button data-act="gprev">‹</button><b>${d.name}</b><button data-act="gnext">›</button></div>
-  <div class="card" style="height:120px;display:flex;align-items:center;justify-content:center">
-    <div style="width:170px;height:60px;border-radius:24px;background:${c.color};box-shadow:inset 0 -8px 0 rgba(0,0,0,.35),0 10px 20px #0008;position:relative">
-      <div style="position:absolute;left:30%;top:-20px;width:40%;height:24px;border-radius:14px 14px 0 0;background:#1d2a36"></div>
-      <div style="position:absolute;left:-6px;bottom:-10px;width:30px;height:30px;border-radius:50%;background:${c.rims}"></div>
-      <div style="position:absolute;right:-6px;bottom:-10px;width:30px;height:30px;border-radius:50%;background:${c.rims}"></div>
-    </div>
-  </div>
+  <div id="gview" style="height:200px;width:100%;margin:6px 0"></div>
   <div class="card">${bar('Разгон', st.accel, 900)}${bar('Скорость', st.vmax, 900)}${bar('Сцепление', st.grip, 20)}${bar('Руление', st.steer, 3.2)}</div>
   ${own ? (S.active === d.id ? '<div class="tag">Активная машина</div>' : '<button class="btn main" data-act="use">Выбрать</button>')
         : `<button class="btn main" data-act="buy">Купить · 💵 ${fmt(d.price)}</button>`}
-  ${own ? `<h4>Цвет кузова</h4><div class="sw">${S.paints.map((p) => `<i data-act="paint" data-v="${p}" style="background:${p}" class="${p === c.color ? 'sel' : ''}"></i>`).join('')}</div>
-  <h4>Диски</h4><div class="sw">${S.rims.map((p) => `<i data-act="rims" data-v="${p}" style="background:${p}" class="${p === c.rims ? 'sel' : ''}"></i>`).join('')}</div>
-  <h4>Улучшения</h4><div class="card">${UPS.map((n, i) => `<div class="up"><div>${n}<div class="pips">${[0, 1, 2, 3, 4].map((k) => `<i class="${k < c.up[i] ? 'on' : ''}"></i>`).join('')}</div></div>
-    ${c.up[i] < 5 ? `<button data-act="up" data-v="${i}">💵 ${fmt(upCost(c.up[i]))}</button>` : '<b>MAX</b>'}</div>`).join('')}</div>` : ''}`;
+  ${own ? `<h4>Тюнинг</h4><div>${tabs}</div><div class="card">${body}</div>` : ''}`;
+
+  showPreview(d, cs);
 }
+
 function rShop() {
   $('pbody').innerHTML = `<div class="card"><p>Косметика для всех машин. Купленное появляется в гараже.</p></div>` +
     SHOP.map((it, i) => {
@@ -559,6 +758,7 @@ function rShop() {
       ${has ? '<b>Куплено</b>' : `<button class="mini" data-act="shopbuy" data-v="${i}">${it.cash ? '💵 ' + fmt(it.cash) : '💎 ' + it.tokens}</button>`}</div>`;
     }).join('') + `<div class="card"><h3>Tokens за Telegram Stars</h3><p>Скоро</p><button class="btn" disabled>Скоро</button></div>`;
 }
+
 async function rTop() {
   $('pbody').innerHTML = '<div class="card">Загрузка…</div>';
   try {
@@ -566,6 +766,7 @@ async function rTop() {
     $('pbody').innerHTML = `<div class="card">${r.top.length ? r.top.map((p, i) => `<div class="row ${p.id == me.id ? 'me' : ''}"><span>${i + 1}. ${String(p.name).replace(/</g, '&lt;')}</span><b>${fmt(p.best)}</b></div>`).join('') : 'Пока пусто. Сыграй «Заезд на рекорд»!'}</div>`;
   } catch (e) { $('pbody').innerHTML = '<div class="card">Рейтинг недоступен</div>'; }
 }
+
 function rProfile() {
   ensureDay();
   const prog = (t) => Math.min(S.tasks[t.key], t.goal);
@@ -584,24 +785,31 @@ function rProfile() {
   }).join('')}</div>`;
 }
 
+/* ================= ОБРАБОТКА КНОПОК ================= */
 $('pbody').addEventListener('click', (e) => {
   const t = e.target.closest('[data-act]'); if (!t) return;
-  const a = t.dataset.act, v = t.dataset.v, d = CARS[gi], c = S.cars[d.id];
+  const a = t.dataset.act, v = t.dataset.v, k = t.dataset.k, d = CARS[gi];
   if (a === 'play') return startRace(v);
   if (a === 'gprev') gi = (gi + CARS.length - 1) % CARS.length;
   else if (a === 'gnext') gi = (gi + 1) % CARS.length;
+  else if (a === 'tab') gtab = v;
   else if (a === 'buy') {
     if (S.cash < d.price) return toast('Не хватает Cash');
-    S.cash -= d.price; S.owned.push(d.id); S.cars[d.id] = { color: S.paints[0], rims: S.rims[0], up: [0, 0, 0, 0] };
+    S.cash -= d.price; S.owned.push(d.id);
+    S.cars[d.id] = { color: S.paints[0], rims: S.rims[0], lvl: {}, t: {} };
     toast('Куплено: ' + d.name);
   } else if (a === 'use') S.active = d.id;
-  else if (a === 'paint') c.color = v;
-  else if (a === 'rims') c.rims = v;
-  else if (a === 'up') {
-    const i = +v, cost = upCost(c.up[i]);
-    if (c.up[i] >= 5) return;
-    if (S.cash < cost) return toast('Не хватает Cash');
-    S.cash -= cost; c.up[i]++;
+  else if (a === 'paint') carState(d.id).color = v;
+  else if (a === 'rims') carState(d.id).rims = v;
+  else if (a === 'tune') {
+    const cs = carState(d.id), x = TUNE.find((q) => q.key === k), i = +v;
+    if (i <= cs.lvl[k]) cs.t[k] = i;
+    else {
+      const cost = sumCost(x, cs.lvl[k], i);
+      if (S.cash < cost) return toast('Не хватает Cash');
+      S.cash -= cost; cs.lvl[k] = i; cs.t[k] = i;
+      toast('Установлено: ' + x.lv[i][0]);
+    }
   } else if (a === 'shopbuy') {
     const it = SHOP[+v];
     if (it.cash ? S.cash < it.cash : S.tokens < it.tokens) return toast(it.cash ? 'Не хватает Cash' : 'Не хватает Tokens');
